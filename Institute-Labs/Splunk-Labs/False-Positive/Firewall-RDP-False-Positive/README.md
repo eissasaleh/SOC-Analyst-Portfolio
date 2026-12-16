@@ -1,20 +1,10 @@
-# Firewall RDP Activity – False Positive Analysis
+# Firewall RDP Connection Attempts – Investigation
 
 ## Lab Overview
 
-This lab demonstrates the investigation of repeated Remote Desktop Protocol (RDP) connection attempts detected in firewall logs within Splunk.
+This lab reviews repeated connection attempts to RDP port 3389 found in FortiGate traffic logs in Splunk. The initial search returned 10 events in a 15-minute window. I then widened the search to 30 minutes and reviewed the firewall actions. All 11 events shown in that search were blocked.
 
-The activity initially appeared suspicious because multiple connections targeted port 3389 (RDP), which is commonly associated with brute-force attacks and unauthorized remote access attempts.
-
-However, after investigation, the activity was determined to be a false positive because:
-- the number of attempts was low
-- all connections were blocked by the firewall
-- no authentication activity was observed
-- no evidence of attack progression was identified
-
-The behavior was ultimately classified as benign internet probing rather than a confirmed malicious intrusion attempt.
-
----
+I also checked FortiGate VPN authentication logs for activity from the same source IP. No matching events were returned. This investigation focuses on network connection attempts; the firewall and VPN logs alone cannot confirm whether Windows RDP authentication was attempted.
 
 ## Environment
 
@@ -25,24 +15,9 @@ The behavior was ultimately classified as benign internet probing rather than a 
 | Index | main |
 | Sourcetype | fortigate_traffic |
 
----
-
-## Detection Scenario
-
-The firewall logs showed repeated connection attempts targeting RDP port 3389 on the public firewall interface.
-
-This type of activity can potentially indicate:
-- brute-force attempts
-- internet scanning
-- unauthorized remote access attempts
-
-Because RDP is commonly targeted by attackers, the activity required investigation to determine whether malicious authentication attempts or attack escalation occurred.
-
----
-
 ## Detection Logic
 
-The following Splunk query was used to identify repeated RDP connection attempts:
+The following Splunk search identifies traffic targeting RDP port 3389 and counts the events by source and destination:
 
 ```spl
 index=main sourcetype=fortigate_traffic dstport=3389
@@ -54,60 +29,44 @@ index=main sourcetype=fortigate_traffic dstport=3389
 
 ![Firewall RDP Detection Query](screenshots/1.firewall-rdp-detection-query.png)
 
----
+The search returned 10 events in the 15-minute time range shown in the screenshot.
 
-## Investigation Process
-
-Additional investigation was performed to validate whether the activity represented malicious behavior or normal internet background probing.
-
-The investigation focused on:
-- connection frequency
-- firewall actions
-- authentication validation
-- attack progression indicators
-
----
+## Investigation
 
 ### Firewall Investigation Timeline
 
-The following timeline confirmed that all RDP connection attempts were blocked by the firewall.
+I widened the time range to 30 minutes and reviewed the timestamp and firewall action for each matching event:
+
+```spl
+index=main sourcetype=fortigate_traffic dstport=3389
+| table _time srcip dstip dstport action
+| sort -_time
+```
 
 ![Firewall RDP Investigation Timeline](screenshots/2.firewall-rdp-investigation-timeline.png)
 
----
+The search returned 11 events. All events displayed in the results had the action `blocked`.
 
-### Authentication Cross-Check
+### FortiGate VPN Authentication Cross-Check
 
-An additional investigation was performed to verify whether any related VPN authentication activity existed.
-
-The following query returned no related authentication events:
+I checked whether the same source IP appeared in FortiGate VPN authentication events during the 30-minute investigation window:
 
 ```spl
-index=main sourcetype=fortigate_event
+index=main sourcetype=fortigate_event srcip=103.160.26.93
 ("failed to logged in" OR "added to auth logon")
 ```
 
 ![Firewall RDP Authentication Cross-Check](screenshots/3.firewall-rdp-authentication-crosscheck.png)
 
----
+The search returned no matching events. This check covers FortiGate VPN authentication logs only; it does not check Windows Security events for RDP logon attempts.
 
-## Final Analysis
+## Findings and Outcome
 
-Key investigation findings:
-- repeated RDP connection attempts were identified
-- the number of attempts remained low
-- all connections were blocked by the firewall
-- no related authentication activity was observed
-- no evidence of attack escalation was identified within the available logs
+- The initial 15-minute search returned 10 RDP connection events.
+- The 30-minute investigation search returned 11 events from the same source IP.
+- All 11 events shown in the firewall timeline were blocked.
+- The FortiGate VPN authentication search returned no matching events from that source IP in the selected time range.
 
-The investigation determined that the activity was consistent with low-volume internet probing behavior rather than a confirmed brute-force attack.
+The Splunk search correctly identified repeated connections to RDP port 3389. The reviewed firewall and VPN logs did not confirm a brute-force attempt or successful unauthorized access. However, the absence of matching VPN events does not prove that the source was benign or rule out Windows RDP logon attempts. Windows Security logs would be needed to investigate those logons.
 
----
-
-## Conclusion
-
-The alert was triggered due to repeated connection attempts targeting RDP port 3389.
-
-Although the activity initially appeared suspicious, investigation confirmed that all connections were blocked by the firewall and no authentication activity was observed. The low volume of activity and absence of attack progression indicators supported the conclusion that the behavior represented benign internet probing rather than a confirmed malicious intrusion attempt.
-
-Therefore, the event was classified as a false positive.
+The outcome is therefore **no confirmed unauthorized access in the evidence reviewed**. The connection attempts were real and detected; the available evidence does not establish that they were a confirmed RDP brute-force attack.
